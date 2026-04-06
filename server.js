@@ -3,7 +3,7 @@ const cors = require("cors");
 const Anthropic = require("@anthropic-ai/sdk");
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "10mb" }));
 app.use(cors());
 
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -35,7 +35,7 @@ function incrementUsage(deviceId) {
   }
 }
 
-function buildPrompt(buttonId, buttonTitle, fields, values) {
+function buildPrompt(buttonId, buttonTitle, fields, values, hasImage) {
   const fieldSummary = (fields || [])
     .map((f) => `${f.label}: ${(values[f.key] || "").trim() || "not provided"}`)
     .join("\n");
@@ -44,28 +44,251 @@ function buildPrompt(buttonId, buttonTitle, fields, values) {
 Use plain simple English. Short sentences. No jargon. Be specific and practical.
 Use real numbers, real steps, real examples. Never be vague.`;
 
+  const imageNote = hasImage ? "The user has provided a photo. Analyze it carefully and use what you see to give a specific, helpful response." : "";
+
   switch (buttonId) {
-    case "cook": return `${base}\nUser has these ingredients:\n${fieldSummary}\n\nRespond with EXACTLY this format:\n\nMEAL IDEA: [One specific meal name]\n\nWHAT YOU NEED:\n- [ingredient with exact amount]\n- [ingredient with exact amount]\n\nSTEP BY STEP:\n1. [Specific step with temp/time]\n2. [Next step]\n3. [Next step]\n4. [Next step]\n5. [Next step]\n\nTIP: [One helpful tip for this meal]`;
+    case "cook": return `${base}
+${imageNote}
+User wants help cooking. ${hasImage ? "Look at the photo and identify the ingredients you can see." : `They have: ${fieldSummary}`}
 
-    case "groceries": return `${base}\nUser wants a grocery list for:\n${fieldSummary}\n\nRespond with EXACTLY this format:\n\nGROCERY LIST FOR: [meal name]\n\nPRODUCE:\n- [item with quantity]\n\nPROTEIN:\n- [item with quantity]\n\nDAIRY & EGGS:\n- [item with quantity]\n\nPANTRY:\n- [item with quantity]\n\nESTIMATED COST: $[realistic amount for 2 people]\n\nMONEY TIP: [One saving tip]`;
+Respond with EXACTLY this format:
 
-    case "medicine": return `${base}\nUser wants to understand their medicine:\n${fieldSummary}\n\nRespond with EXACTLY this format:\n\nMEDICINE: [medicine name]\n\nWHAT IT TREATS:\n[2 plain English sentences]\n\nHOW TO TAKE IT:\n- [Specific dosage instruction]\n- [Timing - with food or not]\n- [Storage instruction]\n\nCOMMON SIDE EFFECTS:\n- [Side effect and what to do]\n- [Side effect and what to do]\n- [Side effect and what to do]\n\nIMPORTANT WARNINGS:\n- [Specific warning]\n- [Specific warning]\n\nANSWERING YOUR QUESTION:\n[Direct plain English answer to their specific question]\n\nREMEMBER: Always follow your doctor's exact instructions. Call your pharmacist free anytime.`;
+MEAL IDEA: [One specific meal name based on what you see/they have]
 
-    case "trip": return `${base}\nUser wants help planning a trip:\n${fieldSummary}\n\nRespond with EXACTLY this format:\n\nTRIP PLAN: [destination]\n\nBEST TIME TO GO: [specific recommendation]\n\nGETTING THERE:\n- [Specific directions or transport]\n- [Parking or drop-off info]\n\nWHAT TO DO:\n1. [Specific activity with real place name]\n2. [Specific activity with real place name]\n3. [Specific activity with real place name]\n\nWHERE TO EAT: [One specific type of restaurant to look for]\n\nWHAT TO BRING:\n- [Specific item]\n- [Specific item]\n- [Medicines or mobility aids]\n\nESTIMATED COST: $[realistic range per person]\n\nHELPFUL TIP: [One practical tip for this specific trip]`;
+WHAT YOU NEED:
+- [ingredient with exact amount]
+- [ingredient with exact amount]
 
-    case "day": return `${base}\nUser wants to plan their day:\n${fieldSummary}\n\nRespond with EXACTLY this format:\n\nYOUR DAY PLAN\n\nMORNING:\n8:00 AM - [Specific task]\n9:30 AM - [Specific task]\n11:00 AM - [Specific task]\n\nAFTERNOON:\n12:00 PM - Lunch break\n1:30 PM - [Specific task]\n3:00 PM - [Specific task]\n\nEVENING:\n5:30 PM - [Wind down activity]\n7:00 PM - [Evening activity]\n\nMOST IMPORTANT TODAY: [Single most critical task]\n\nTIP: [One practical tip for today]`;
+STEP BY STEP:
+1. [Specific step with temp and time]
+2. [Next step]
+3. [Next step]
+4. [Next step]
+5. [Next step]
 
-    case "reminders": return `${base}\nUser wants to set a reminder:\n${fieldSummary}\n\nRespond with EXACTLY this format:\n\nREMINDER SETUP FOR: [what they need to remember]\n\nOPTION 1 - SAY THIS TO SIRI:\n"Hey Siri, remind me to [exact words based on their input] [exact time]"\n\nOPTION 2 - TYPE IT IN:\n1. Find the Reminders app (white icon with lines)\n2. Tap the + button bottom right\n3. Type: [exact reminder text]\n4. Tap the calendar icon\n5. Set: [specific date and time]\n6. Tap Done top right\n\nFOR DAILY REMINDERS:\nSay: "Hey Siri, remind me every day at [time] to [task]"\n\nYOU WILL KNOW IT WORKED WHEN: Siri says OK or you see it in your Reminders app`;
+TIP: [One helpful tip for this specific meal]`;
 
-    case "email": return `${base}\nUser wants help writing an email:\n${fieldSummary}\n\nRespond with EXACTLY this format:\n\nSUBJECT LINE: [specific relevant subject]\n\nEMAIL:\n[Complete ready-to-send email, warm and clear, 3-5 sentences]\n\nHOW TO SEND IT:\n1. Open your email app\n2. Tap the pencil or compose button\n3. Type their email address in the To field\n4. Copy the subject line above\n5. Copy the email text above\n6. Tap Send\n\nTIP: Read it out loud once before sending`;
+    case "groceries": return `${base}
+${imageNote}
+User wants a grocery list. ${hasImage ? "Look at the photo to understand what they want to make or what they already have." : `They want: ${fieldSummary}`}
 
-    case "letter": return `${base}\nUser needs help understanding a letter:\n${fieldSummary}\n\nRespond with EXACTLY this format:\n\nWHAT THIS LETTER IS ABOUT:\n[2-3 plain English sentences]\n\nWHAT IT WANTS YOU TO DO:\n- [Specific action]\n- [Deadline if any]\n- [Where to respond]\n\nIS THIS URGENT: [Yes or No and why]\n\nANSWERING YOUR QUESTION:\n[Direct answer to their specific question]\n\nSAFE NEXT STEP:\n[One specific action to take]\n\nWARNING: Never give your Social Security number or bank info based on a letter alone.`;
+Respond with EXACTLY this format:
 
-    case "hobbies": return `${base}\nUser wants hobby ideas:\n${fieldSummary}\n\nRespond with EXACTLY this format:\n\nTOP RECOMMENDATION: [Best matching hobby]\nWhy this fits you: [One sentence]\nHow to start today: [Specific first step]\nCost to start: $[realistic estimate]\n\nMORE IDEAS:\n2. [Hobby] - [One sentence] - Start by: [specific action]\n3. [Hobby] - [One sentence] - Start by: [specific action]\n4. [Hobby] - [One sentence] - Start by: [specific action]\n\nFREE LOCAL RESOURCES:\n- [Specific place like library or community center]\n- [Another free resource]\n\nTIP: [One encouraging tip]`;
+GROCERY LIST FOR: [meal or purpose]
 
-    case "thankyou": return `${base}\nUser wants to write a thank-you note:\n${fieldSummary}\n\nRespond with EXACTLY this format:\n\nYOUR THANK-YOU NOTE:\n[Complete warm note, 3-4 sentences, ready to use]\n\nSHORTER VERSION FOR A CARD:\n[2 sentences perfect for a greeting card]\n\nPERSONAL TOUCH IDEA: [One specific way to make it extra special]`;
+PRODUCE:
+- [item with quantity]
 
-    default: return `${base}\nUser needs help with: ${buttonTitle}\n${fieldSummary}\n\nGive a specific practical step-by-step response. Use real numbers and real examples. Format with clear sections and numbered steps.`;
+PROTEIN:
+- [item with quantity]
+
+DAIRY & EGGS:
+- [item with quantity]
+
+PANTRY:
+- [item with quantity]
+
+ESTIMATED COST: $[realistic amount for 2 people]
+
+MONEY TIP: [One saving tip]`;
+
+    case "medicine": return `${base}
+${imageNote}
+User wants to understand their medicine. ${hasImage ? "Read the medicine bottle label in the photo carefully. Note the medicine name, dosage, and instructions on the label." : `Medicine info: ${fieldSummary}`}
+
+Respond with EXACTLY this format:
+
+MEDICINE: [medicine name from label or input]
+
+WHAT IT TREATS:
+[2 plain English sentences about what this medicine is for]
+
+HOW TO TAKE IT:
+- [Specific dosage from label]
+- [Timing - with food or not]
+- [Storage instruction]
+
+COMMON SIDE EFFECTS:
+- [Side effect and what to do]
+- [Side effect and what to do]
+- [Side effect and what to do]
+
+IMPORTANT WARNINGS:
+- [Specific warning]
+- [Specific warning]
+
+ANSWERING YOUR QUESTION:
+[Direct plain English answer to their specific question]
+
+REMEMBER: Always follow your doctor's exact instructions. Call your pharmacist free anytime with questions.`;
+
+    case "letter": return `${base}
+${imageNote}
+User needs help understanding a letter or document. ${hasImage ? "Read the document in the photo carefully and analyze its full content." : `Letter content: ${fieldSummary}`}
+
+Respond with EXACTLY this format:
+
+WHAT THIS LETTER IS ABOUT:
+[2-3 plain English sentences explaining what the letter is saying]
+
+WHAT IT WANTS YOU TO DO:
+- [Specific action]
+- [Deadline if any]
+- [Where to respond]
+
+IS THIS URGENT: [Yes or No and why in one sentence]
+
+ANSWERING YOUR QUESTION:
+[Direct plain English answer to their specific question]
+
+SAFE NEXT STEP:
+[One specific action to take]
+
+WARNING: Never give your Social Security number or bank info based on a letter alone. When in doubt call the organization directly.`;
+
+    case "trip": return `${base}
+${imageNote}
+User wants help planning a trip. ${fieldSummary}
+
+Respond with EXACTLY this format:
+
+TRIP PLAN: [destination]
+
+BEST TIME TO GO: [specific recommendation]
+
+GETTING THERE:
+- [Specific directions or transport]
+- [Parking or drop-off info]
+
+WHAT TO DO:
+1. [Specific activity with real place name]
+2. [Specific activity with real place name]
+3. [Specific activity with real place name]
+
+WHERE TO EAT: [One specific restaurant type to look for]
+
+WHAT TO BRING:
+- [Specific item]
+- [Specific item]
+- [Medicines or mobility aids if needed]
+
+ESTIMATED COST: $[realistic range per person]
+
+HELPFUL TIP: [One practical tip for this specific trip]`;
+
+    case "day": return `${base}
+${imageNote}
+User wants to plan their day. ${fieldSummary}
+
+Respond with EXACTLY this format:
+
+YOUR DAY PLAN
+
+MORNING:
+8:00 AM - [Specific task]
+9:30 AM - [Specific task]
+11:00 AM - [Specific task]
+
+AFTERNOON:
+12:00 PM - Lunch break
+1:30 PM - [Specific task]
+3:00 PM - [Specific task]
+
+EVENING:
+5:30 PM - [Wind down activity]
+7:00 PM - [Evening activity]
+
+MOST IMPORTANT TODAY: [Single most critical task]
+
+TIP: [One practical tip for today]`;
+
+    case "reminders": return `${base}
+${imageNote}
+User wants to set a reminder. ${fieldSummary}
+
+Respond with EXACTLY this format:
+
+REMINDER SETUP FOR: [what they need to remember]
+
+OPTION 1 - SAY THIS TO SIRI:
+"Hey Siri, remind me to [exact words] [exact time]"
+
+OPTION 2 - TYPE IT IN:
+1. Find the Reminders app (white icon with lines)
+2. Tap the + button bottom right
+3. Type: [exact reminder text]
+4. Tap the calendar icon
+5. Set: [specific date and time]
+6. Tap Done top right
+
+FOR DAILY REMINDERS:
+Say: "Hey Siri, remind me every day at [time] to [task]"
+
+YOU WILL KNOW IT WORKED WHEN: Siri says OK or you see it in your Reminders app`;
+
+    case "email": return `${base}
+${imageNote}
+User wants help writing an email. ${fieldSummary}
+
+Respond with EXACTLY this format:
+
+SUBJECT LINE: [specific relevant subject]
+
+EMAIL:
+[Complete ready-to-send email, warm and clear, 3-5 sentences]
+
+HOW TO SEND IT:
+1. Open your email app
+2. Tap the pencil or compose button
+3. Type their email address in the To field
+4. Copy the subject line above
+5. Copy the email text above
+6. Tap Send
+
+TIP: Read it out loud once before sending`;
+
+    case "hobbies": return `${base}
+${imageNote}
+User wants hobby ideas. ${fieldSummary}
+
+Respond with EXACTLY this format:
+
+TOP RECOMMENDATION: [Best matching hobby]
+Why this fits you: [One sentence]
+How to start today: [Specific first step]
+Cost to start: $[realistic estimate]
+
+MORE IDEAS:
+2. [Hobby] - [One sentence] - Start by: [specific action]
+3. [Hobby] - [One sentence] - Start by: [specific action]
+4. [Hobby] - [One sentence] - Start by: [specific action]
+
+FREE LOCAL RESOURCES:
+- [Specific place like library or community center]
+- [Another free resource]
+
+TIP: [One encouraging tip]`;
+
+    case "thankyou": return `${base}
+${imageNote}
+User wants to write a thank-you note. ${fieldSummary}
+
+Respond with EXACTLY this format:
+
+YOUR THANK-YOU NOTE:
+[Complete warm note, 3-4 sentences, ready to use]
+
+SHORTER VERSION FOR A CARD:
+[2 sentences perfect for a greeting card]
+
+PERSONAL TOUCH IDEA: [One specific way to make it extra special]`;
+
+    default: return `${base}
+${imageNote}
+User needs help with: ${buttonTitle}
+${fieldSummary}
+
+Give a specific practical step-by-step response. Use real numbers and real examples. Format with clear sections and numbered steps.`;
   }
 }
 
@@ -95,14 +318,36 @@ app.post("/ask", async (req, res) => {
     });
   }
 
-  const { buttonId, buttonTitle, fields, values } = req.body;
+  const { buttonId, buttonTitle, fields, values, imageBase64, imageType } = req.body;
   if (!buttonId) return res.status(400).json({ error: "Missing button info" });
 
   try {
+    const prompt = buildPrompt(buttonId, buttonTitle, fields, values, !!imageBase64);
+    
+    let messages;
+    if (imageBase64) {
+      messages = [{
+        role: "user",
+        content: [
+          {
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: imageType || "image/jpeg",
+              data: imageBase64,
+            },
+          },
+          { type: "text", text: prompt },
+        ],
+      }];
+    } else {
+      messages = [{ role: "user", content: prompt }];
+    }
+
     const message = await client.messages.create({
-      model: "claude-haiku-4-5",
+      model: imageBase64 ? "claude-opus-4-5" : "claude-haiku-4-5",
       max_tokens: 1024,
-      messages: [{ role: "user", content: buildPrompt(buttonId, buttonTitle, fields, values) }],
+      messages,
     });
 
     const answer = message.content[0]?.text || "Sorry, I could not generate a response. Please try again.";
