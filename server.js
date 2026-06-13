@@ -141,7 +141,8 @@ app.post("/ask", requireSecret, askLimiter, async (req, res) => {
       max_tokens: 1024,
       messages: [{ role: "user", content }],
     });
-    const answer = message.content[0]?.text || "Sorry, I could not generate a response. Please try again.";
+    const messageContent = message.content?.[0];
+    const answer = messageContent?.text || "Sorry, I could not generate a response. Please try again.";
     const newBalance = credits - creditCost;
     deviceCredits.set(deviceId, newBalance);
     res.json({ answer, credits: newBalance });
