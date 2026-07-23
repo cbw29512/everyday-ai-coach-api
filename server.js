@@ -8,17 +8,18 @@ const Anthropic = require("@anthropic-ai/sdk");
 const { buildPrompt } = require("./prompts");
 const {
   corsOrigin,
-  requireSharedSecret,
+  hashClientNonce,
+  requireAdminSecret,
+  requireDeviceSession,
+  signSessionToken,
+  validClientNonce,
   validCreditGrant,
   validDeviceId,
   validImage,
   validTier,
 } = require("./security");
 
-if (!process.env.CLIENT_API_SECRET && process.env.API_SECRET) {
-  process.env.CLIENT_API_SECRET = process.env.API_SECRET;
-}
-for (const name of ["CLIENT_API_SECRET", "ADMIN_API_SECRET", "ANTHROPIC_API_KEY"]) {
+for (const name of ["ADMIN_API_SECRET", "SESSION_SIGNING_SECRET", "ANTHROPIC_API_KEY"]) {
   if (!process.env[name]) {
     console.error(`FATAL: ${name} environment variable is not set`);
     process.exit(1);
@@ -27,8 +28,7 @@ for (const name of ["CLIENT_API_SECRET", "ADMIN_API_SECRET", "ANTHROPIC_API_KEY"
 
 const app = express();
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-const requireClient = requireSharedSecret("CLIENT_API_SECRET");
-const requireAdmin = requireSharedSecret("ADMIN_API_SECRET");
+const deviceBindings = new Map();
 const deviceCredits = new Map();
 const deviceTiers = new Map();
 
@@ -36,7 +36,7 @@ app.disable("x-powered-by");
 app.use(cors({
   origin: corsOrigin,
   methods: ["GET", "POST"],
-  allowedHeaders: ["Content-Type", "x-device-id", "x-api-secret"],
+  allowedHeaders: ["Authorization", "Content-Type", "x-device-id", "x-api-secret"],
 }));
 app.use(express.json({ limit: "6mb", strict: true }));
 app.use((req, res, next) => {
@@ -56,6 +56,12 @@ const globalLimiter = rateLimit({
   standardHeaders: "draft-7",
   legacyHeaders: false,
 });
+const sessionLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+});
 const askLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 10,
@@ -66,7 +72,31 @@ app.use(globalLimiter);
 
 app.get("/", (req, res) => res.json({ status: "ok" }));
 
-app.post("/grant-credits", requireAdmin, (req, res) => {
+app.post("/session", sessionLimiter, (req, res) => {
+  const { deviceId, clientNonce } = req.body || {};
+  if (!validDeviceId(deviceId) || !validClientNonce(clientNonce)) {
+    return res.status(400).json({ error: "invalid_session_request" });
+  }
+
+  const nonceHash = hashClientNonce(clientNonce);
+  const existingHash = deviceBindings.get(deviceId);
+  if (existingHash && existingHash !== nonceHash) {
+    return res.status(401).json({ error: "device_binding_mismatch" });
+  }
+  deviceBindings.set(deviceId, nonceHash);
+  if (deviceBindings.size > 20_000) {
+    const oldest = deviceBindings.keys().next().value;
+    deviceBindings.delete(oldest);
+  }
+
+  try {
+    return res.json(signSessionToken(deviceId, nonceHash));
+  } catch {
+    return res.status(503).json({ error: "service_not_configured" });
+  }
+});
+
+app.post("/grant-credits", requireAdminSecret, (req, res) => {
   const { deviceId, tier = "standard", credits } = req.body || {};
   if (!validDeviceId(deviceId) || !validCreditGrant(credits) || !validTier(tier)) {
     return res.status(400).json({ error: "invalid_credit_grant" });
@@ -75,40 +105,26 @@ app.post("/grant-credits", requireAdmin, (req, res) => {
   const newBalance = Math.min(current + credits, 100_000);
   deviceCredits.set(deviceId, newBalance);
   deviceTiers.set(deviceId, tier);
-  if (deviceCredits.size > 10_000) {
-    const oldest = deviceCredits.keys().next().value;
-    deviceCredits.delete(oldest);
-    deviceTiers.delete(oldest);
-  }
   return res.json({ success: true, deviceId, newBalance });
 });
 
-app.get("/usage", requireClient, (req, res) => {
+app.get("/usage", requireDeviceSession, (req, res) => {
   const deviceId = req.headers["x-device-id"];
-  if (!validDeviceId(deviceId)) {
-    return res.status(400).json({ error: "invalid_device_id" });
-  }
   return res.json({
     credits: deviceCredits.get(deviceId) || 0,
     tier: deviceTiers.get(deviceId) || "basic",
   });
 });
 
-app.post("/ask", requireClient, askLimiter, async (req, res) => {
+app.post("/ask", requireDeviceSession, askLimiter, async (req, res) => {
   const deviceId = req.headers["x-device-id"];
-  if (!validDeviceId(deviceId)) {
-    return res.status(400).json({ error: "invalid_device_id" });
-  }
-
   const credits = deviceCredits.get(deviceId) || 0;
   const body = req.body || {};
   const image = validImage(body.imageBase64, body.imageType);
   if (!image.valid) return res.status(400).json({ error: "invalid_image" });
 
   const creditCost = image.present ? 2 : 1;
-  if (credits < creditCost) {
-    return res.status(429).json({ error: "no_credits" });
-  }
+  if (credits < creditCost) return res.status(429).json({ error: "no_credits" });
   if (typeof body.buttonId !== "string" || typeof body.buttonTitle !== "string") {
     return res.status(400).json({ error: "invalid_button" });
   }
@@ -118,11 +134,7 @@ app.post("/ask", requireClient, askLimiter, async (req, res) => {
     ? [
         {
           type: "image",
-          source: {
-            type: "base64",
-            media_type: body.imageType,
-            data: body.imageBase64,
-          },
+          source: { type: "base64", media_type: body.imageType, data: body.imageBase64 },
         },
         { type: "text", text: prompt },
       ]
